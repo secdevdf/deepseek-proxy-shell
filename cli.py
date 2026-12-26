@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-ia.py — cliente CLI + modo interativo para a DSP API (DeepSeekProxy).
+cli.py — cliente CLI + modo interativo para a DSP API (DeepSeekProxy).
 
 Dois modos de uso:
 
 1) MODO ONE-SHOT (com argumentos):
-    python ia.py --prompt "olá"
-    python ia.py --prompt "olá" --session <uuid|url>
-    python ia.py --prompt "olá" --new
-    python ia.py --chats
-    python ia.py --health
-    python ia.py --open <uuid|url>
-    python ia.py --resolve <uuid|url>
-    python ia.py --reset <uuid|url>
+    python cli.py --prompt "olá"
+    python cli.py --prompt "olá" --session <uuid|url>
+    python cli.py --prompt "olá" --new
+    python cli.py --chats
+    python cli.py --health
+    python cli.py --open <uuid|url>
+    python cli.py --resolve <uuid|url>
+    python cli.py --reset <uuid|url>
 
 2) MODO INTERATIVO (sem argumentos, ou -i/--interactive):
-    python ia.py
-    python ia.py -i
-    python ia.py -i --session <uuid|url>
+    python cli.py
+    python cli.py -i
+    python cli.py -i --session <uuid|url>
 
     Dentro do loop, digite prompts normalmente. Comandos especiais
     começam com "/" (veja /help):
@@ -653,7 +653,7 @@ def cmd_pwd(arg: str = "") -> None:
 
 def cmd_cd(arg: str = "") -> None:
     """
-    Muda o diretório de trabalho do ia.py.
+    Muda o diretório de trabalho do cli.py.
         cd             -> vai pra home
         cd <caminho>   -> muda pra pasta
         cd ..          -> sobe um nível
@@ -772,7 +772,7 @@ def _capturar_saida(func, arg: str) -> str:
 def _executar_comando_interno(expressao: str) -> str:
     """
     Recebe o conteúdo de $(...), ex: "cat start.psh" ou "ls -a"
-    e executa usando os comandos internos do ia.py.
+    e executa usando os comandos internos do cli.py.
     Devolve a saída como string (sem cores ANSI e SEM banners de cat/head/tail).
     """
     expressao = expressao.strip()
@@ -1129,7 +1129,6 @@ def modo_interativo(session_inicial: str | None = None):
 
     # Banner de entrada (respeita DSP_NO_BANNER)
     if not NO_BANNER:
-        mostrar_banner()
         print(f"  {C.DIM}— DSP — modo interativo —{C.RESET}")
         print()
 
@@ -1293,7 +1292,7 @@ def modo_interativo(session_inicial: str | None = None):
 
 def main():
     p = argparse.ArgumentParser(
-        prog="ia.py",
+        prog="cli.py",
         description="Cliente CLI + modo interativo para a DSP API (DeepSeekProxy). "
                     "Um único usuário; o que muda é o chat_id.",
         epilog="Sem argumentos, entra em modo interativo (REPL). "
