@@ -1,50 +1,120 @@
-# 📘 Complete `README.md` (in English)
+<div align="center">
 
-Below is the full `README.md` for the project, rewritten to cover everything we built — `api.py`, `ia.py`, the interactive REPL, the mini-shell, `$(...)` interpolation, `< file` pipes, chats, sessions, and all the troubleshooting. Drop it in the root of the project (next to `api.py` and `ia.py`).
+# 🍍 DSP — DeepSeekProxy
+
+**A personal HTTP API + interactive CLI for [chat.deepseek.com](https://chat.deepseek.com)**  
+Keep your login, index your chats, resume any conversation. One user, many chats.
+
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Playwright](https://img.shields.io/badge/Playwright-1.44%2B-2EAD33?logo=playwright&logoColor=white)](https://playwright.dev/)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)](#-requirements)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](#-license)
+
+</div>
 
 ---
 
-````markdown
-# DSP — DeepSeekProxy
+## 📑 Table of Contents
 
-An **HTTP API** and a **CLI client** that let you talk to
-[chat.deepseek.com](https://chat.deepseek.com) programmatically — keeping your
-login persisted and your conversation history indexed so you can resume any
-chat at any time.
+- [✨ What is this?](#-what-is-this)
+- [🏗️ Architecture](#️-architecture)
+- [📋 Requirements](#-requirements)
+- [🚀 Setup](#-setup)
+- [▶️ How to run](#️-how-to-run)
+- [💬 Interactive mode (REPL)](#-interactive-mode-repl)
+- [📖 `ia.py` Reference](#-iapy-reference)
+- [🔌 HTTP API Reference](#-http-api-reference)
+- [🗂️ Generated files](#️-generated-files)
+- [🔧 Troubleshooting](#-troubleshooting)
+- [⚙️ Fine-tuning `api.py`](#️-fine-tuning-apipy)
+- [🔐 Security & Privacy](#-security--privacy)
+- [🧠 How it works internally](#-how-it-works-internally)
+- [💡 Pro tips](#-pro-tips)
+- [📌 Daily workflow cheat sheet](#-daily-workflow-cheat-sheet)
+- [✅ Quick start checklist](#-quick-start-checklist)
 
-**Two files. One user. Many chats.**
+---
+
+## ✨ What is this?
+
+DSP — **DeepSeekProxy** — is a small, personal toolkit that lets you talk to
+[chat.deepseek.com](https://chat.deepseek.com) programmatically.
+
+It's made of **two files**:
 
 | File | Role |
-|------|------|
+|:----:|:-----|
 | `api.py` | FastAPI server that drives a Chrome instance via CDP (Playwright) and exposes HTTP endpoints. |
-| `ia.py`  | CLI client + interactive REPL. This is what you use day-to-day. |
+| `ia.py` | CLI client **+** interactive REPL. This is what you use day-to-day. |
 
 `api.py` launches Chrome with remote debugging (CDP), logs you into DeepSeek
-once, and from then on serves requests from `ia.py` (or any HTTP client).
+**once**, and from then on serves requests from `ia.py` (or any HTTP client).
 
-**Data model:** one user only. Each conversation is identified by its
-**`chat_id`** — the UUID DeepSeek puts in the URL
-(`2b2bc54a-40bf-481d-85b3-63624043c70b`). The API also keeps track of the
-**active chat** (the last one opened or used) and falls back to it whenever you
-don't pass `--session`.
+> [!NOTE]
+> **Data model:** one user only. Each conversation is identified by its
+> **`chat_id`** — the UUID DeepSeek puts in the URL
+> (e.g. `2b2bc54a-40bf-481d-85b3-63624043c70b`).  
+> The API also tracks the **active chat** (last one opened or used) and falls
+> back to it whenever you don't pass `--session`.
+
+### 🎯 What you can do
+
+- 💬 **Chat with DeepSeek** from your terminal (one-shot or interactive).
+- 🗂️ **Resume any conversation** by UUID or full URL.
+- 🆕 **Force a new conversation** with a single flag.
+- 📂 **Browse your files** with built-in `/ls`, `/cat`, `/head`, `/tail`, `/cd`.
+- 🧬 **Inject file contents into prompts** with `$(cat file.txt)` or `< file`.
+- 🔄 **Auto-track active chat** so `python ia.py "hi"` just works.
+- 🎨 **Pretty, colored, spinner-animated** output in the terminal.
+- 🔒 **Sandboxed interpolation** — only internal commands, never OS shell.
+- 🌐 **HTTP API** you can call from anything (Node, Python `requests`, curl…).
+
+---
+
+## 🏗️ Architecture
+
+```
+┌──────────────────┐          HTTP          ┌─────────────────────────────┐
+│   ia.py (CLI)    │ ─────────────────────► │  api.py (FastAPI :8000)     │
+│  interactive +   │ ◄───────────────────── │                             │
+│    one-shot      │        JSON            │  ┌───────────────────────┐  │
+└──────────────────┘                        │  │ Playwright + CDP      │  │
+                                            │  │  └─► Chrome (:9222)   │  │
+                                            │  └──────────┬────────────┘  │
+                                            │             │               │
+                                            │  ┌──────────▼────────────┐  │
+                                            │  │ _dsp_data/chats.json  │  │
+                                            │  │ _dsp_data/profile/    │  │
+                                            │  └───────────────────────┘  │
+                                            └────────────┬────────────────┘
+                                                         │
+                                                         ▼
+                                            https://chat.deepseek.com
+```
+
+| Layer | Responsibility |
+|:------|:---------------|
+| **`ia.py`** | Client. Reads your input, expands `$(...)` / `< file`, sends JSON to the API. Runs the REPL. Pretty-prints responses. |
+| **`api.py`** | Server. Manages a single Chrome tab via Playwright/CDP. Exposes `/send`, `/open`, `/chats`, `/health`, `/reset`, `/resolve`. Maintains the local chat index. |
+| **`_dsp_data/`** | Persisted state: `chats.json` (index), `chrome_profile/` (login cookies), `_temp/` (local temp). |
 
 ---
 
 ## 📋 Requirements
 
-- **Windows 10/11** (the script uses `tasklist`, `subprocess` with Windows flags)
-- **Python 3.11+** (uses `str | None`, `tuple[...]` as type hints)
-- **Google Chrome** installed at
-  `C:\Program Files\Google\Chrome\Application\chrome.exe`
-  (if yours is elsewhere, adjust `CHROME_EXE` at the top of `api.py`)
-- A **UTF-8-capable terminal** (Windows Terminal recommended; PowerShell 5.1 works
-  too, but check "Acentuação" below)
+| Requirement | Notes |
+|:------------|:------|
+| **Windows 10/11** | The script uses `tasklist` and Windows-specific `subprocess` flags. Linux/macOS porting is possible but not tested. |
+| **Python 3.11+** | Uses modern type hints (`str \| None`, `tuple[...]`). |
+| **Google Chrome** | Default path: `C:\Program Files\Google\Chrome\Application\chrome.exe`. Override with `CHROME_EXE` in `api.py`. |
+| **UTF-8 terminal** | Windows Terminal recommended. PowerShell 5.1 works — see [Troubleshooting → Broken accents](#broken-accents-ã©-ãº-in-the-terminal). |
 
 ---
 
-## 🚀 Setup (first time only)
+## 🚀 Setup
 
-### 1. Create and activate the virtual environment
+### 1️⃣ Create and activate the virtual environment
 
 In **PowerShell**, inside the project folder:
 
@@ -56,44 +126,48 @@ python -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
-> ⚠️ If you get `execution of scripts is disabled`, run once:
+> [!WARNING]
+> If you get `execution of scripts is disabled`, run once:
 > ```powershell
 > Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 > ```
 > Then try activating again.
 
 When active, the prompt shows `(venv)` at the start:
-```
+
+```text
 (venv) PS C:\Users\gabri\OneDrive\Documentos\DEEPTRICK>
 ```
 
 If you're using **CMD** instead of PowerShell:
+
 ```cmd
 venv\Scripts\activate.bat
 ```
 
 To **deactivate**:
+
 ```powershell
 deactivate
 ```
 
-### 2. Install dependencies
+### 2️⃣ Install dependencies
 
 ```powershell
 pip install -r requirements.txt
 ```
 
-### 3. Install Playwright's Chromium (once)
+### 3️⃣ Install Playwright's Chromium (once)
 
-Playwright needs its own browser binaries (used when CDP isn't available).
-Run once:
+Playwright needs its own browser binaries (used when CDP isn't available). Run once:
 
 ```powershell
 playwright install chromium
 ```
 
-> This downloads ~150 MB into `%USERPROFILE%\AppData\Local\ms-playwright`. No
-> need to repeat.
+> [!NOTE]
+> This downloads ~150 MB into `%USERPROFILE%\AppData\Local\ms-playwright`.
+> You don't need to repeat it.
 
 ---
 
@@ -109,7 +183,8 @@ uvicorn api:app --host 127.0.0.1 --port 8000
 ```
 
 Expected output the first time:
-```
+
+```text
 [ROBO] Dados em:  ...\_dsp_data
 [ROBO] Perfil:    ...\_dsp_data\chrome_profile
 [ROBO] Índice:    ...\_dsp_data\chats.json
@@ -127,7 +202,8 @@ DeepSeek invalidates the session.
 
 Leave this terminal running. **Don't close it.**
 
-> ⚠️ **Golden rule:** while the API is running, **never open Chrome through the
+> [!CAUTION]
+> **Golden rule:** while the API is running, **never open Chrome through the
 > regular icon/shortcut**. It will steal the CDP slot and the API loses the
 > connection. If that happens:
 > ```powershell
@@ -162,44 +238,179 @@ python ia.py
 ```
 
 Inside the REPL you can chat, switch conversations, browse files, pipe file
-contents into prompts, and more. See the **Interactive mode** section below.
+contents into prompts, and more. See [Interactive mode](#-interactive-mode-repl)
+below.
+
+---
+
+## 💬 Interactive mode (REPL)
+
+Run `python ia.py` with **no arguments** (or `-i`) to enter the REPL.
+
+```text
+DEEPTRICK (10ea7cb2…)»
+```
+
+The prompt has three parts:
+
+| Part | Meaning |
+|:-----|:--------|
+| `DEEPTRICK` | Name of the current working directory (updates after `/cd`) |
+| `(10ea7cb2…)` | Current session — truncated `chat_id`, or `nova conversa` when `/new` is armed, or `ativo` when no session is set |
+| `»` | Input arrow |
+
+Anything you type that **doesn't start with `/`** is sent as a prompt to DeepSeek.
+
+### 🤖 Chat commands
+
+| Command | Description |
+|:--------|:------------|
+| `/chats` | List saved conversations (`*` = active) |
+| `/open <uuid\|url>` | Open that conversation and mark it as active |
+| `/use <uuid\|url>` | Alias of `/open` |
+| `/session <uuid\|url>` | Same as `/open` (switches session) |
+| `/new` | Arm the "new conversation" flag — the **next message** opens a fresh chat |
+| `/new <prompt>` | Open a new conversation and **send** `<prompt>` right away |
+| `/reset <uuid\|url>` | Remove from the local index |
+| `/where` | Show the active chat (index + current URL in Chrome) |
+| `/health` | API status |
+| `/help` | Command list |
+| `/clear` | Clear the terminal screen |
+| `/sair` | Exit (also accepts `sair`, `exit`, `quit`) |
+
+### 📂 Mini-shell (file commands)
+
+| Command | Description |
+|:--------|:------------|
+| `/ls [path]` | List files and folders (add `-a` for hidden files) |
+| `/cat <file> [-n] [-m N]` | Show file content (`-n` numbers lines; `-m N` limits to first N lines) |
+| `/head <file> [N]` | First N lines (default 10, numbered) |
+| `/tail <file> [N]` | Last N lines (default 10, numbered) |
+| `/pwd` | Show current working directory |
+| `/cd [path]` | Change working directory (`cd`, `cd ..`, `cd C:\Users\...`, no arg = home) |
+
+### 🧬 Prompt interpolation (`$(...)` and `` `...` ``)
+
+Before sending a prompt to DeepSeek, `ia.py` expands **internal** commands
+inside `$(...)` or backticks:
+
+| Syntax | Effect |
+|:-------|:-------|
+| `$(cat file.txt)` | Inject the **raw** file content (no banner, no colors) |
+| `$(ls)` | Inject the directory listing |
+| `$(head file.txt 20)` | Inject the first 20 lines (numbered) |
+| `$(tail file.txt 20)` | Inject the last 20 lines (numbered) |
+| `$(pwd)` | Inject the current directory path |
+| `` `cat file.txt` `` | Same as `$(cat file.txt)` (backtick syntax) |
+
+> [!IMPORTANT]
+> **Only internal commands are allowed** inside `$(...)`: `cat`, `ls`, `head`,
+> `tail`, `pwd`. Anything else (like `rm`, `curl`, `powershell`) is **blocked**
+> — so a malicious prompt copied from the web can't execute OS commands via
+> interpolation. This is a deliberate safety choice.
+
+**Examples:**
+
+```text
+DEEPTRICK (10ea7cb2…)» explain $(cat requirements.txt)
+  ↳ expandido: $(cat requirements.txt) -> 80 chars
+⠋ aguardando resposta do DeepSeek... (2.8s)
+
+════════════════════════════════════════════════════════════
+  requirements.txt explained - DeepSeek
+  cid: 10ea7cb2-...
+════════════════════════════════════════════════════════════
+
+The file requirements.txt lists the project dependencies:
+fastapi, uvicorn, pydantic, playwright...
+```
+
+```text
+DEEPTRICK (10ea7cb2…)» compare $(head api.py 30) with $(head ia.py 30)
+```
+
+```text
+DEEPTRICK (10ea7cb2…)» explain what's inside $(ls)
+```
+
+### 🪄 File pipe (`< file`)
+
+A shortcut for injecting a file as context:
+
+| Syntax | Effect |
+|:-------|:-------|
+| `summarize < ia.py` | Reads `ia.py` and appends its content as context |
+
+The file is wrapped with clear markers so the AI knows where the content starts
+and ends:
+
+```text
+--- conteúdo de ia.py ---
+<file content>
+--- fim de ia.py ---
+```
+
+**Examples:**
+
+```text
+DEEPTRICK (10ea7cb2…)» summarize < ia.py
+DEEPTRICK (10ea7cb2…)» what does < api.py do?
+DEEPTRICK (10ea7cb2…)» refactor < old_code.py and < new_code.py
+```
+
+> [!TIP]
+> Files larger than **2 MB** are truncated to the first 1000 lines (with a
+> warning printed as `↳`).
+
+### 🎨 Combining features
+
+You can mix commands, interpolation, pipes and `/new` freely:
+
+```text
+DEEPTRICK (10ea7cb2…)» /new explain $(cat README.md)
+DEEPTRICK (10ea7cb2…)» /cd C:\Users\gabri\Desktop
+Desktop (10ea7cb2…)» summarize < notes.md
+Desktop (10ea7cb2…)» /open b8b1b7d5-cd75-465f-b41c-dd64d6da7a53
+Desktop (b8b1b7d5…)» where were we?
+Desktop (b8b1b7d5…)» /sair
+```
 
 ---
 
 ## 📖 `ia.py` Reference
 
-```
+```text
 python ia.py [OPTIONS] [PROMPT_POSITIONAL]
 ```
 
-### One-shot mode
+### 🎯 One-shot mode
 
 | Argument | Short | Description |
-|----------|-------|-------------|
+|:---------|:------|:------------|
 | `--prompt TEXT` | `-p TEXT` | Text to send. Can also be given as a **positional** argument (`python ia.py "hello"`). |
-| `--session UUID_OR_URL` | `-s UUID_OR_URL` | Specific chat. Accepts the **UUID** (`2b2bc54a-...`) or the **full URL** (`https://chat.deepseek.com/a/chat/s/2b2bc54a-...`). **Without this**, uses the active chat (if any) or the currently open tab. |
+| `--session UUID_OR_URL` | `-s UUID_OR_URL` | Specific chat. Accepts the **UUID** (`2b2bc54a-...`) or the **full URL**. **Without this**, uses the active chat (if any) or the currently open tab. |
 | `--new` | `-n` | **Force a new conversation:** navigates to `https://chat.deepseek.com/`, sends the prompt, and saves the new `chat_id` (which becomes active). |
 | `--json` | — | Raw JSON output (good for pipes/scripts). |
 | `--raw` | — | Prints **only the answer** (no header/footer). |
 
-### Non-interactive query modes (no prompt needed)
+### 🔍 Query modes (no prompt needed)
 
 | Argument | Description |
-|----------|-------------|
+|:---------|:------------|
 | `--chats` | List all saved conversations (most recent first). The `*` marks the **active chat**. |
 | `--health` | API status (session started? CDP ok? logged in? current URL? active chat? chat count?). |
 | `--open UUID_OR_URL` | **Navigate** the current tab to that conversation (no prompt sent) and **mark it as active**. |
 | `--resolve UUID_OR_URL` | Diagnostic: shows how the API interprets a `--session`. Useful for debugging. |
 | `--reset UUID_OR_URL` | Remove the conversation from the local index (does **not** delete it on DeepSeek). |
 
-### Environment variables
+### 🌍 Environment variables
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+|:---------|:--------|:------------|
 | `DSP_API` | `http://localhost:8000` | API base URL. Useful if you change the host/port of `uvicorn`. |
 | `DSP_NO_COLOR` | *(unset)* | Set to `1` to disable ANSI colors. Auto-disabled when output isn't a TTY. |
 
-### Examples
+### 🧪 Examples
 
 ```powershell
 # New conversation
@@ -247,156 +458,17 @@ python ia.py --resolve 2b2bc54a-40bf-481d-85b3-63624043c70b
 
 ---
 
-## 💬 Interactive mode (REPL)
-
-Run `python ia.py` with **no arguments** (or `-i`) to enter the REPL.
-
-```
-DEEPTRICK (10ea7cb2…)»
-```
-
-The prompt shows:
-
-- **left**: the name of the current working directory (`DEEPTRICK`)
-- **middle**: the current session — either a truncated `chat_id`
-  (`10ea7cb2…`) or `nova conversa` when `/new` was armed, or `ativo` when
-  no session is set yet
-- **right**: the input arrow `»`
-
-Anything you type that **doesn't start with `/`** is sent as a prompt to
-DeepSeek.
-
-### REPL commands
-
-#### Chat management
-
-| Command | Description |
-|---------|-------------|
-| `/chats` | List saved conversations (`*` = active) |
-| `/open <uuid\|url>` | Open that conversation and mark it as active |
-| `/use <uuid\|url>` | Alias of `/open` |
-| `/session <uuid\|url>` | Same as `/open` (switches session) |
-| `/new` | Arm the "new conversation" flag — the **next message** opens a fresh chat |
-| `/new <prompt>` | Open a new conversation and **send** `<prompt>` right away |
-| `/reset <uuid\|url>` | Remove from the local index |
-| `/where` | Show the active chat (index + current URL in Chrome) |
-| `/health` | API status |
-| `/help` | Command list |
-| `/sair` | Exit (also accepts `sair`, `exit`, `quit`) |
-| `/clear` | Clear the terminal screen |
-
-#### File / mini-shell commands
-
-| Command | Description |
-|---------|-------------|
-| `/ls [path]` | List files and folders (add `-a` for hidden files) |
-| `/cat <file> [-n] [-m N]` | Show file content (`-n` numbers lines; `-m N` limits to first N lines) |
-| `/head <file> [N]` | First N lines (default 10, numbered) |
-| `/tail <file> [N]` | Last N lines (default 10, numbered) |
-| `/pwd` | Show current working directory |
-| `/cd [path]` | Change working directory (`cd`, `cd ..`, `cd C:\Users\...`, no arg = home) |
-
-The prompt's left side (`DEEPTRICK`, `gabri`, `Users`, …) reflects the current
-`cwd`, so it changes automatically after `/cd`.
-
-### Prompt interpolation (`$(...)` and `` `...` ``)
-
-Before sending a prompt to DeepSeek, `ia.py` expands **internal** commands
-inside `$(...)` or backticks:
-
-| Syntax | Effect |
-|--------|--------|
-| `$(cat file.txt)` | Inject the **raw** file content (no banner, no colors) |
-| `$(ls)` | Inject the directory listing |
-| `$(head file.txt 20)` | Inject the first 20 lines (numbered) |
-| `$(tail file.txt 20)` | Inject the last 20 lines (numbered) |
-| `$(pwd)` | Inject the current directory path |
-| `` `cat file.txt` `` | Same as `$(cat file.txt)` (backtick syntax) |
-
-**Only internal commands are allowed** inside `$(...)`: `cat`, `ls`, `head`,
-`tail`, `pwd`. Anything else (like `rm`, `curl`, `powershell`) is **blocked** —
-so a malicious prompt copied from the web can't execute OS commands via
-interpolation. This is a deliberate safety choice.
-
-**Examples:**
-
-```
-DEEPTRICK (10ea7cb2…)» explain $(cat requirements.txt)
-  ↳ expandido: $(cat requirements.txt) -> 80 chars
-⠋ aguardando resposta do DeepSeek... (2.8s)
-
-════════════════════════════════════════════════════════════
-  requirements.txt explained - DeepSeek
-  cid: 10ea7cb2-...
-════════════════════════════════════════════════════════════
-
-The file requirements.txt lists the project dependencies:
-fastapi, uvicorn, pydantic, playwright...
-
-════════════════════════════════════════════════════════════
-```
-
-```
-DEEPTRICK (10ea7cb2…)» compare $(head api.py 30) with $(head ia.py 30)
-```
-
-```
-DEEPTRICK (10ea7cb2…)» explain what's inside $(ls)
-```
-
-### File pipe (`< file`)
-
-A shortcut for injecting a file as context:
-
-| Syntax | Effect |
-|--------|--------|
-| `summarize < ia.py` | Reads `ia.py` and appends its content as context |
-
-The file is wrapped with clear markers so the AI knows where the content
-starts and ends:
-
-```
---- conteúdo de ia.py ---
-<file content>
---- fim de ia.py ---
-```
-
-**Examples:**
-
-```
-DEEPTRICK (10ea7cb2…)» summarize < ia.py
-DEEPTRICK (10ea7cb2…)» what does < api.py do?
-DEEPTRICK (10ea7cb2…)» refactor < old_code.py and < new_code.py
-```
-
-Files larger than **2 MB** are truncated to the first 1000 lines (with a
-warning printed as `↳`).
-
-### Combining features
-
-You can mix commands, interpolation, pipes and `/new` freely:
-
-```
-DEEPTRICK (10ea7cb2…)» /new explain $(cat README.md)
-DEEPTRICK (10ea7cb2…)» /cd C:\Users\gabri\Desktop
-Desktop (10ea7cb2…)» summarize < notes.md
-Desktop (10ea7cb2…)» /open b8b1b7d5-cd75-465f-b41c-dd64d6da7a53
-Desktop (b8b1b7d5…)» where were we?
-Desktop (b8b1b7d5…)» /sair
-```
-
----
-
 ## 🔌 HTTP API Reference
 
-Use `api.py` from **any** client (Node, Python `requests`, curl, Postman,
-another script). The endpoints are:
+Use `api.py` from **any** client (Node, Python `requests`, curl, Postman, another
+script). The endpoints are:
 
 ### `POST /send`
 
 Send a prompt.
 
 **Body:**
+
 ```json
 {
   "prompt": "Explain CDP in 3 lines",
@@ -408,7 +480,7 @@ Send a prompt.
 ```
 
 | Field | Type | Default | Description |
-|-------|------|---------|-------------|
+|:------|:----:|:-------:|:------------|
 | `prompt` | string | **required** | Text to send. |
 | `session` | string \| null | `null` | UUID or URL of the chat. `null` = use active chat / current tab. |
 | `new` | bool | `false` | If `true`, forces a new conversation (navigates to `URL_HOME`). |
@@ -416,6 +488,7 @@ Send a prompt.
 | `stability` | float | `3.0` | Seconds with no DOM change to consider the answer "done". |
 
 **Response (200):**
+
 ```json
 {
   "chat_id": "2b2bc54a-40bf-481d-85b3-63624043c70b",
@@ -427,8 +500,9 @@ Send a prompt.
 ```
 
 **Error codes:**
+
 | Code | Meaning |
-|------|---------|
+|:----:|:--------|
 | `401` | Not logged in / message box not found. |
 | `400` | Invalid `session` (neither UUID nor URL). |
 | `500` | Internal error (e.g. failed to capture `chat_id`). |
@@ -441,11 +515,13 @@ Send a prompt.
 Open a conversation (no prompt) and mark it as active.
 
 **Body:**
+
 ```json
 { "session": "2b2bc54a-40bf-481d-85b3-63624043c70b" }
 ```
 
 **Response:**
+
 ```json
 { "chat_id": "...", "url": "...", "titulo": "..." }
 ```
@@ -455,11 +531,13 @@ Open a conversation (no prompt) and mark it as active.
 Remove a conversation from the local index.
 
 **Body:**
+
 ```json
 { "session": "2b2bc54a-40bf-481d-85b3-63624043c70b" }
 ```
 
 **Response:**
+
 ```json
 { "ok": true, "chat_id": "..." }
 ```
@@ -469,6 +547,7 @@ Remove a conversation from the local index.
 List all saved conversations, marking the active one.
 
 **Response:**
+
 ```json
 {
   "chats": [
@@ -490,6 +569,7 @@ List all saved conversations, marking the active one.
 General status.
 
 **Response:**
+
 ```json
 {
   "started": true,
@@ -506,6 +586,7 @@ General status.
 Diagnostic: shows how the API interprets a `--session`.
 
 **Response:**
+
 ```json
 {
   "session_recebido": "2b2bc54a-...",
@@ -521,7 +602,7 @@ Diagnostic: shows how the API interprets a `--session`.
 
 After running, the project has:
 
-```
+```text
 DEEPTRICK/
 ├── api.py                 # FastAPI server
 ├── ia.py                  # CLI client
@@ -551,15 +632,15 @@ DEEPTRICK/
 }
 ```
 
-- **Delete `chats.json`** → the index starts fresh (nothing is deleted on
+- 🗑️ **Delete `chats.json`** → the index starts fresh (nothing is deleted on
   DeepSeek; you only lose the local list).
-- **Delete `chrome_profile/`** → you'll need to log in to DeepSeek again.
+- 🗑️ **Delete `chrome_profile/`** → you'll need to log in to DeepSeek again.
 
 ---
 
 ## 🔧 Troubleshooting
 
-### `Chrome está aberto SEM CDP`
+### ❌ `Chrome está aberto SEM CDP`
 
 A regular Chrome is already running. Kill them all and call the API again:
 
@@ -568,7 +649,7 @@ taskkill /IM chrome.exe /F
 python ia.py --health
 ```
 
-### `Chrome não abriu CDP na porta 9222`
+### ❌ `Chrome não abriu CDP na porta 9222`
 
 Something is blocking the port. Steps:
 
@@ -587,16 +668,19 @@ Something is blocking the port. Steps:
 4. Log in to DeepSeek in the window that opened.
 5. Call the API again (`python ia.py --health`).
 
-### `Caixa de mensagem não encontrada`
+### ❌ `Caixa de mensagem não encontrada`
 
 You're not logged in. Log in through the Chrome window the API opened.
 
-### `Não consegui falar com http://localhost:8000`
+### ❌ `Não consegui falar com http://localhost:8000`
 
 The API isn't running. Start it with:
-`uvicorn api:app --host 127.0.0.1 --port 8000`
 
-### Broken accents (`Ã©`, `Ãº`...) in the terminal
+```powershell
+uvicorn api:app --host 127.0.0.1 --port 8000
+```
+
+### 🔤 Broken accents (`Ã©`, `Ãº`...) in the terminal
 
 The API already sends `charset=utf-8` in every JSON response. If the problem
 appears, it's the **terminal**. Fix it in PowerShell:
@@ -609,24 +693,27 @@ Or use **Windows Terminal** (already UTF-8 by default). `ia.py` decodes
 responses as UTF-8 explicitly, so it **should** display correctly even in
 PowerShell 5.1.
 
-### `PermissionError` when creating `_dsp_data`
+### 🔒 `PermissionError` when creating `_dsp_data`
 
 Run the terminal **as administrator**, or move the project to a folder where
 you have full permissions (outside `AppData`, outside a network path).
 
-### DeepSeek logged you out
+### 🔓 DeepSeek logged you out
 
-The API returns `401` with "Faça login no DeepSeek...". Open the Chrome window
+The API returns `401` with *"Faça login no DeepSeek..."*. Open the Chrome window
 controlled by the API, log in, and keep going. The cookie stays saved in
 `_dsp_data/chrome_profile/`.
 
-### `--session` rejects "user1"
+### 🚫 `--session` rejects `"user1"`
 
 Logical IDs don't exist anymore. `--session` only accepts **UUID** or **URL**.
-The "active chat" replaces the old `default`: `python ia.py "hello"` without
-`--session` uses the last chat opened/sent.
+The "active chat" replaces the old `default`:
 
-### The `$(cat file)` prompt shows a banner (`┌── ... └`)
+```powershell
+python ia.py "hello"   # uses the last chat opened/sent
+```
+
+### 🖼️ The `$(cat file)` prompt shows a banner (`┌── ... └`)
 
 Fixed in the current version. `cat`, `head` and `tail` inside `$(...)` read
 files **raw** (`_ler_arquivo_cru`) — no banner, no ANSI colors. The `/cat`
@@ -642,7 +729,7 @@ latest `ia.py` (the one where `_executar_comando_interno` special-cases `cat`,
 At the top of `api.py`, under **CONFIG**:
 
 | Constant | Default | Purpose |
-|----------|---------|---------|
+|:---------|:--------|:--------|
 | `CHROME_EXE` | `C:\Program Files\Google\Chrome\Application\chrome.exe` | Chrome path. Adjust if yours is elsewhere (e.g. `Program Files (x86)`). |
 | `CDP_PORT` | `9222` | CDP port. Change if in use. |
 | `URL_HOME` | `https://chat.deepseek.com/` | Home page used by `--new`. |
@@ -655,7 +742,10 @@ At the top of `api.py`, under **CONFIG**:
 
 ---
 
-## 🔐 Security / Privacy
+## 🔐 Security & Privacy
+
+> [!WARNING]
+> This is a **personal tool**. Read carefully before exposing it.
 
 - **Everything is local.** The API listens only on `127.0.0.1` (localhost).
   Nothing leaves your machine except the traffic to `chat.deepseek.com`.
@@ -671,46 +761,9 @@ At the top of `api.py`, under **CONFIG**:
 
 ---
 
-## 📌 Daily workflow cheat sheet
+## 🧠 How it works internally
 
-```powershell
-# 1. Activate the venv (once per terminal)
-.\venv\Scripts\Activate.ps1
-
-# 2. Start the API (leave running)
-uvicorn api:app --host 127.0.0.1 --port 8000
-
-# 3. In another terminal (venv activated), use the client
-python ia.py --prompt "Explain X" --new
-python ia.py "Continue in the same chat"
-python ia.py --prompt "And in chat Y?" --session 2b2bc54a-40bf-481d-85b3-63624043c70b
-python ia.py --chats
-python ia.py --health
-
-# 4. Or enter the REPL for a full session
-python ia.py
-```
-
-### Inside the REPL (quick recap)
-
-```
-/help                         → list everything
-/chats                        → list chats
-/open <uuid|url>              → switch chat
-/new <prompt>                 → new chat + send
-/ls                           → list files
-/cat api.py -n -m 20          → show first 20 lines numbered
-explain $(cat api.py)         → inject file content into prompt
-summarize < api.py            → pipe file as context
-/clear                        → clear screen
-/sair                         → exit
-```
-
----
-
-## 🧠 How it works internally (for the curious)
-
-```
+```text
 ia.py ──HTTP──► api.py (FastAPI, port 8000)
                     │
                     ├── manages one Chrome via Playwright/CDP (port 9222)
@@ -764,7 +817,57 @@ contents already inlined — the API doesn't need to know about interpolation.
 
 ---
 
-## 📄 requirements.txt
+## 📌 Daily workflow cheat sheet
+
+```powershell
+# 1. Activate the venv (once per terminal)
+.\venv\Scripts\Activate.ps1
+
+# 2. Start the API (leave running)
+uvicorn api:app --host 127.0.0.1 --port 8000
+
+# 3. In another terminal (venv activated), use the client
+python ia.py --prompt "Explain X" --new
+python ia.py "Continue in the same chat"
+python ia.py --prompt "And in chat Y?" --session 2b2bc54a-40bf-481d-85b3-63624043c70b
+python ia.py --chats
+python ia.py --health
+
+# 4. Or enter the REPL for a full session
+python ia.py
+```
+
+### Inside the REPL (quick recap)
+
+```text
+/help                         → list everything
+/chats                        → list chats
+/open <uuid|url>              → switch chat
+/new <prompt>                 → new chat + send
+/ls                           → list files
+/cat api.py -n -m 20          → show first 20 lines numbered
+explain $(cat api.py)         → inject file content into prompt
+summarize < api.py            → pipe file as context
+/clear                        → clear screen
+/sair                         → exit
+```
+
+---
+
+## ✅ Quick start checklist
+
+- [ ] **Create venv** → `python -m venv venv`
+- [ ] **Activate venv** → `.\venv\Scripts\Activate.ps1` (or `.bat` in CMD)
+- [ ] **Install deps** → `pip install -r requirements.txt`
+- [ ] **Download Playwright Chromium** → `playwright install chromium`
+- [ ] **Start the API** → `uvicorn api:app --host 127.0.0.1 --port 8000`
+- [ ] **Log in** to DeepSeek in the Chrome window that opened (first time only)
+- [ ] **Use the CLI** → `python ia.py --prompt "..." --new`
+- [ ] **(Optional) Enter REPL** → `python ia.py`
+
+---
+
+## 📄 `requirements.txt`
 
 ```txt
 fastapi>=0.110.0
@@ -786,18 +889,15 @@ playwright>=1.44.0
 
 ---
 
-## ✅ Quick start checklist
+## 📝 License
 
-1. **Create venv** → `python -m venv venv`
-2. **Activate venv** → `.\venv\Scripts\Activate.ps1` (or `.bat` in CMD)
-3. **Install deps** → `pip install -r requirements.txt`
-4. **Download Playwright Chromium** → `playwright install chromium`
-5. **Start the API** → `uvicorn api:app --host 127.0.0.1 --port 8000`
-6. **Log in** to DeepSeek in the Chrome window that opened (first time only)
-7. **Use the CLI** → `python ia.py --prompt "..." --new`
-8. **(Optional) Enter REPL** → `python ia.py`
+MIT — do whatever you want, no warranty. See `LICENSE` if present, otherwise
+treat this as MIT.
 
 ---
 
-Enjoy. 🍍
-````
+<div align="center">
+
+**Made with 🍍 and too much caffeine.**
+
+</div>
