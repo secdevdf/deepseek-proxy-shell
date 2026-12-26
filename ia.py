@@ -31,26 +31,32 @@ Dois modos de uso:
       /reset <uuid|url>       remove do índice
       /health                 status da API
       /where                  mostra chat ativo (índice + URL atual)
-      /ls /cat /head /tail /pwd /cd /clear
-      /help                   ajuda
+      /save-code <arq> [n]    salva o n-ésimo bloco de código da última resposta
+      /banner                 mostra o banner figlet "DEEPSHELL"
+      /help                   esta ajuda
       /sair | sair            encerra
 
     Interpolação no prompt:
-      $(cat arquivo)          injeta o conteúdo do arquivo (sem banner)
+      $(cat arquivo)          injeta o conteúdo cru do arquivo (sem banner)
       $(ls)                   injeta a listagem
       $(head arquivo 20)      injeta as 20 primeiras linhas (numeradas)
       $(tail arquivo 20)      injeta as 20 últimas linhas (numeradas)
       `cat arquivo`           sintaxe alternativa (backtick)
       resuma < arquivo        pipe: lê o arquivo e anexa como contexto
 
+    Auto-save de código:
+      "... salva em arquivo.py"   extrai o último bloco de código e salva
+      "... save as arquivo.py"    idem (em inglês)
+
 Variáveis de ambiente:
     DSP_API           URL base da API (default: http://localhost:8000)
     DSP_NO_COLOR=1    desliga cores ANSI
+    DSP_NO_BANNER=1   desliga o banner automático (o /banner continua funcionando)
 """
 import argparse
+import contextlib as _ctx_interp
 import datetime
 import io as _io_interp
-import contextlib as _ctx_interp
 import json
 import os
 import pathlib
@@ -66,6 +72,7 @@ import urllib.request
 
 API_BASE = os.environ.get("DSP_API", "http://localhost:8000").rstrip("/")
 NO_COLOR = bool(os.environ.get("DSP_NO_COLOR")) or not sys.stdout.isatty()
+NO_BANNER = bool(os.environ.get("DSP_NO_BANNER"))
 
 # ============================== CORES ANSI ==============================
 
@@ -91,6 +98,69 @@ class C:
     BRIGHT_MAGENTA = "\033[95m" if not NO_COLOR else ""
     BRIGHT_CYAN = "\033[96m" if not NO_COLOR else ""
     BRIGHT_WHITE = "\033[97m" if not NO_COLOR else ""
+
+
+# ============================== BANNER ==============================
+
+# Gradiente vertical (topo -> base) aplicado linha por linha do figlet.
+_GRADIENTE_BANNER = [
+    "\033[38;5;39m",   # azul claro
+    "\033[38;5;45m",   # ciano
+    "\033[38;5;51m",   # ciano claro
+    "\033[38;5;49m",   # verde-água
+    "\033[38;5;48m",   # verde
+    "\033[38;5;47m",   # verde claro
+    "\033[38;5;46m",   # verde vivo
+]
+
+# Banner de fallback (usado quando pyfiglet não está instalado)
+_BANNER_FALLBACK = r"""
+  ____  _____ _____ ____  ____  _   _ _____ _     _
+ |  _ \| ____| ____|  _ \/ ___|| | | | ____| |   | |
+ | | | |  _| |  _| | |_) \___ \| |_| |  _| | |   | |
+ | |_| | |___| |___|  __/ ___) |  _  | |___| |___| |
+ |____/|_____|_____|_|   |____/|_| |_|_____|_____|_|
+"""
+
+
+def _banner_figlet() -> str:
+    """
+    Devolve o banner "DEEPSHELL" em figlet (se pyfiglet instalado)
+    ou um fallback ASCII simples.
+    """
+    texto = "DEEPSHELL"
+    try:
+        from pyfiglet import figlet_format
+        # 'slant' é bonito, moderno e não é largo demais
+        return figlet_format(texto, font="slant")
+    except ImportError:
+        return _BANNER_FALLBACK.strip("\n")
+    except Exception:
+        return _BANNER_FALLBACK.strip("\n")
+
+
+def _aplicar_gradiente(texto: str) -> str:
+    """Aplica gradiente vertical linha por linha, respeitando NO_COLOR."""
+    if NO_COLOR:
+        return texto
+    linhas = texto.split("\n")
+    saida = []
+    for i, linha in enumerate(linhas):
+        cor = _GRADIENTE_BANNER[i % len(_GRADIENTE_BANNER)]
+        saida.append(f"{cor}{linha}{C.RESET}")
+    return "\n".join(saida)
+
+
+def mostrar_banner():
+    """Imprime o banner do DEEPSHELL (figlet + tagline)."""
+    bruto = _banner_figlet()
+    colorido = _aplicar_gradiente(bruto)
+    print()
+    print(colorido)
+    print(f"  {C.DIM}DeepSeek · HTTP API + REPL · v1.0{C.RESET}")
+    print(f"  {C.DIM}Type {C.RESET}{C.BRIGHT_CYAN}/help{C.RESET}{C.DIM} for commands, "
+          f"{C.RESET}{C.BRIGHT_CYAN}/sair{C.RESET}{C.DIM} to quit{C.RESET}")
+    print()
 
 
 # ============================== HTTP ==============================
@@ -314,6 +384,8 @@ def _ajuda():
   {C.BRIGHT_CYAN}/pwd{C.RESET}                    mostra diretório atual
   {C.BRIGHT_CYAN}/cd{C.RESET} [caminho]           muda diretório
   {C.BRIGHT_CYAN}/clear{C.RESET}                  limpa a tela
+  {C.BRIGHT_CYAN}/banner{C.RESET}                 mostra o banner DEEPSHELL
+  {C.BRIGHT_CYAN}/save-code{C.RESET} <arq> [n]    salva o n-ésimo bloco de código (default: último)
 
 {C.BOLD}Interpolação no prompt:{C.RESET}
 
@@ -326,6 +398,13 @@ def _ajuda():
 
   Comandos permitidos dentro de $(...): {C.DIM}cat, ls, head, tail, pwd{C.RESET}
   {C.YELLOW}Comandos do SO (rm, curl, etc.) NÃO são executados — só os internos.{C.RESET}
+
+{C.BOLD}Auto-save de código:{C.RESET}
+
+  {C.BRIGHT_CYAN}... e salva em novo.py{C.RESET}   salva o último bloco de código da resposta
+  {C.BRIGHT_CYAN}... save as novo.py{C.RESET}      idem (em inglês)
+  {C.DIM}Também funciona com: salv[ae], escrev[ae], grav[ae], write{C.RESET}
+  {C.DIM}Sobrescreve? Faz backup automático em {C.RESET}novo.py.bak{C.DIM} antes.{C.RESET}
 
   {C.BRIGHT_CYAN}/help{C.RESET}                   esta ajuda
   {C.BRIGHT_CYAN}/sair{C.RESET}                   encerra (também: sair, exit, quit)
@@ -402,7 +481,6 @@ def _ler_arquivo_cru(caminho_str: str, max_linhas: int = 0) -> str | None:
     except OSError:
         return None
 
-    # Segurança: 2 MB é o teto. Se passar, limita a 1000 linhas.
     if tamanho > 2 * 1024 * 1024:
         max_linhas = max_linhas or 1000
 
@@ -672,7 +750,6 @@ def cmd_tail(arg: str = "") -> None:
 
 # ============================== INTERPOLAÇÃO DE $(...) ==============================
 
-# Comandos internos permitidos dentro de $(...). NADA de shell do SO.
 _COMANDOS_INTERNOS = {
     "cat": cmd_cat,
     "ls": cmd_ls,
@@ -683,9 +760,6 @@ _COMANDOS_INTERNOS = {
 
 
 def _capturar_saida(func, arg: str) -> str:
-    """
-    Roda uma função de comando capturando o stdout (em vez de imprimir).
-    """
     buf = _io_interp.StringIO()
     try:
         with _ctx_interp.redirect_stdout(buf):
@@ -897,17 +971,167 @@ def preprocessar_prompt(prompt: str, mostrar_avisos: bool = True) -> str:
     return prompt
 
 
+# ============================== EXTRAÇÃO E SAVE DE CÓDIGO ==============================
+
+# Última resposta recebida (pra /save-code usar depois)
+_ULTIMA_RESPOSTA: str = ""
+
+# Regex pra capturar blocos ```lang\n...\n```
+_RE_BLOCO_CODIGO = re.compile(
+    r"```([a-zA-Z0-9_+#-]*)\s*\n(.*?)\n```",
+    re.DOTALL,
+)
+
+# Regex pra detectar "salva em arquivo.py" / "save as arquivo.py" no prompt
+_RE_SALVAR_EM = re.compile(
+    r"(?:salv[ae]|save|escrev[ae]|escreve|write|grav[ae])\s+"
+    r"(?:em|como|as|to|in|para)\s+`?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9_]+)`?",
+    re.IGNORECASE,
+)
+
+
+def _extrair_blocos_codigo(texto: str) -> list[dict]:
+    """
+    Retorna todos os blocos de código da resposta como:
+        [{"linguagem": "python", "codigo": "...", "inicio": 12, "fim": 45}, ...]
+    """
+    if not texto:
+        return []
+    blocos = []
+    for m in _RE_BLOCO_CODIGO.finditer(texto):
+        blocos.append({
+            "linguagem": m.group(1).lower() or "",
+            "codigo": m.group(2),
+            "inicio": m.start(),
+            "fim": m.end(),
+        })
+    return blocos
+
+
+def _extrair_arquivo_alvo(prompt: str) -> str | None:
+    """
+    Detecta "salva em arquivo.py" no prompt. Retorna o nome do arquivo ou None.
+    """
+    m = _RE_SALVAR_EM.search(prompt)
+    if not m:
+        return None
+    return m.group(1).strip()
+
+
+def _salvar_arquivo(caminho_str: str, conteudo: str) -> bool:
+    """
+    Salva conteudo em caminho_str. Faz backup .bak se já existir.
+    Retorna True se ok.
+    """
+    caminho = pathlib.Path(caminho_str)
+    try:
+        if caminho.exists():
+            bak = caminho.with_name(caminho.name + ".bak")
+            # Se já existe .bak, sobrescreve (mantém apenas 1 nível)
+            try:
+                caminho.replace(bak)
+                print(f"{C.DIM}  ↳ backup: {bak}{C.RESET}")
+            except OSError as e:
+                print(f"{C.YELLOW}[AVISO]{C.RESET} não consegui fazer backup: {e}")
+
+        if caminho.parent and not caminho.parent.exists():
+            caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_text(conteudo, encoding="utf-8")
+        tam = len(conteudo.encode("utf-8"))
+        linhas = conteudo.count("\n") + (1 if conteudo and not conteudo.endswith("\n") else 0)
+        print(f"{C.BRIGHT_GREEN}[OK]{C.RESET} salvo em: {caminho} "
+              f"({_fmt_tamanho(tam)}, {linhas} linhas)")
+        return True
+    except OSError as e:
+        print(f"{C.RED}[ERRO]{C.RESET} falha ao salvar {caminho}: {e}")
+        return False
+
+
+def cmd_save_code(arg: str) -> None:
+    """
+    Salva o último (ou enésimo) bloco de código da última resposta num arquivo.
+    Uso:
+        /save-code arquivo.py            -> último bloco
+        /save-code arquivo.py 2          -> 2º bloco (1-indexado)
+        /save-code                       -> lista os blocos disponíveis
+    """
+    if not _ULTIMA_RESPOSTA:
+        print(f"{C.YELLOW}[AVISO]{C.RESET} nenhuma resposta recente pra salvar.")
+        return
+
+    blocos = _extrair_blocos_codigo(_ULTIMA_RESPOSTA)
+    if not blocos:
+        print(f"{C.YELLOW}[AVISO]{C.RESET} a última resposta não tem blocos de código.")
+        return
+
+    # Sem argumento: lista o que tem
+    if not arg.strip():
+        print(f"{C.BOLD}Blocos de código na última resposta:{C.RESET}")
+        for i, b in enumerate(blocos, start=1):
+            linhas = b["codigo"].count("\n") + 1
+            lang = b["linguagem"] or "(sem linguagem)"
+            primeira = b["codigo"].splitlines()[0][:60] if b["codigo"] else ""
+            print(f"  {C.BRIGHT_CYAN}[{i}]{C.RESET} "
+                  f"{C.BOLD}{lang}{C.RESET}, {linhas} linhas  "
+                  f"{C.DIM}· {primeira}{C.RESET}")
+        print(f"\n{C.DIM}Use: /save-code <arquivo> [n]{C.RESET}")
+        return
+
+    partes = arg.split()
+    alvo = partes[0]
+    idx = 1
+    if len(partes) > 1:
+        try:
+            idx = int(partes[1])
+        except ValueError:
+            print(f"{C.RED}[ERRO]{C.RESET} índice inválido: {partes[1]}")
+            return
+
+    if idx < 1 or idx > len(blocos):
+        print(f"{C.RED}[ERRO]{C.RESET} índice {idx} fora do intervalo "
+              f"(há {len(blocos)} bloco(s)).")
+        return
+
+    bloco = blocos[idx - 1]
+    _salvar_arquivo(alvo, bloco["codigo"])
+
+
+def _auto_save_se_pedido(prompt_original: str, resposta: dict) -> None:
+    """
+    Se o prompt original tinha "salva em <arquivo>", extrai o último
+    bloco de código da resposta e salva automaticamente.
+    """
+    alvo = _extrair_arquivo_alvo(prompt_original)
+    if not alvo:
+        return
+
+    texto = resposta.get("resposta", "")
+    blocos = _extrair_blocos_codigo(texto)
+    if not blocos:
+        print(f"{C.YELLOW}[AVISO]{C.RESET} pedido de salvar em '{alvo}', "
+              f"mas a resposta não tem bloco de código.")
+        return
+
+    bloco = blocos[-1]
+    if len(blocos) > 1:
+        print(f"{C.DIM}  ↳ {len(blocos)} blocos encontrados; salvando o último "
+              f"(#{len(blocos)}) em {alvo}{C.RESET}")
+    _salvar_arquivo(alvo, bloco["codigo"])
+
+
 # ============================== LOOP INTERATIVO ==============================
 
 def modo_interativo(session_inicial: str | None = None):
     """
     REPL de conversa com o DeepSeek. Aceita comandos "/..." entre prompts.
     """
-    print(f"{C.BRIGHT_CYAN}{'═' * 60}{C.RESET}")
-    print(f"  {C.BOLD}{C.BRIGHT_WHITE}DSP — modo interativo{C.RESET}")
-    print(f"  {C.DIM}digite {C.RESET}{C.BRIGHT_CYAN}/help{C.RESET}{C.DIM} para ver os comandos, "
-          f"{C.RESET}{C.BRIGHT_CYAN}/sair{C.RESET}{C.DIM} para encerrar{C.RESET}")
-    print(f"{C.BRIGHT_CYAN}{'═' * 60}{C.RESET}")
+    global _ULTIMA_RESPOSTA
+
+    # Banner de entrada (respeita DSP_NO_BANNER)
+    if not NO_BANNER:
+        mostrar_banner()
+        print(f"  {C.DIM}— DSP — modo interativo —{C.RESET}")
+        print()
 
     session_atual: str | None = session_inicial
     new_flag = False
@@ -937,6 +1161,10 @@ def modo_interativo(session_inicial: str | None = None):
                 _ajuda()
                 continue
 
+            if cmd == "/banner":
+                mostrar_banner()
+                continue
+
             if cmd == "/ls":
                 cmd_ls(arg)
                 continue
@@ -963,6 +1191,10 @@ def modo_interativo(session_inicial: str | None = None):
 
             if cmd == "/clear":
                 limpar_tela()
+                continue
+
+            if cmd == "/save-code":
+                cmd_save_code(arg)
                 continue
 
             if cmd == "/chats":
@@ -1025,6 +1257,8 @@ def modo_interativo(session_inicial: str | None = None):
                         prompt_exp = preprocessar_prompt(arg)
                         r = chamar_send_com_spinner(prompt_exp, session=None, new=True)
                         imprimir_resposta(r)
+                        _ULTIMA_RESPOSTA = r.get("resposta", "")
+                        _auto_save_se_pedido(arg, r)
                         session_atual = r.get("chat_id") or None
                         new_flag = False
                     except RuntimeError as e:
@@ -1047,6 +1281,8 @@ def modo_interativo(session_inicial: str | None = None):
                 new=new_flag,
             )
             imprimir_resposta(r)
+            _ULTIMA_RESPOSTA = r.get("resposta", "")
+            _auto_save_se_pedido(linha, r)
             session_atual = r.get("chat_id") or session_atual
             new_flag = False
         except RuntimeError as e:
@@ -1085,6 +1321,10 @@ def main():
     p.add_argument("--raw", action="store_true", help="Só a resposta (one-shot).")
 
     args = p.parse_args()
+
+    # Banner de entrada no modo one-shot (respeita DSP_NO_BANNER)
+    if not NO_BANNER and not args.raw and not args.json:
+        mostrar_banner()
 
     # ---- Modos "não interativos" que não precisam de prompt ----
     try:
@@ -1140,6 +1380,8 @@ def main():
         sess = validar_session(args.session)
         prompt_expandido = preprocessar_prompt(prompt)
         r = chamar_send_com_spinner(prompt_expandido, session=sess, new=args.new)
+        _ULTIMA_RESPOSTA = r.get("resposta", "")
+        _auto_save_se_pedido(prompt, r)
     except (ValueError, RuntimeError) as e:
         print(f"{C.RED}[ERRO]{C.RESET} {e}", file=sys.stderr)
         sys.exit(1)
